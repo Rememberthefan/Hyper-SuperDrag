@@ -4,9 +4,7 @@
 
 **长按一段话或一张图，拖到应用图标上分享，或放进中转站稍后再用。**
 
-[下载 v1.0.2](https://github.com/Rememberthefan/Hyper-SuperDrag/releases/tag/v1.0.2)　·　[更新记录](CHANGELOG.md)　·　[应用与识别规则清单](docs/应用与识别规则.md)　·　[从源码构建](BUILDING.md)　·　[来源与许可](NOTICE.md)
-
-> 这里是 v1.0.2 的历史源码，桌面名称为「超级拖放」。日常使用建议查看[当前版本](https://github.com/Rememberthefan/Hyper-SuperDrag/releases/latest)。
+[下载 v1.0.3](https://github.com/Rememberthefan/Hyper-SuperDrag/releases/tag/v1.0.3)　·　[更新记录](CHANGELOG.md)　·　[应用与识别规则清单](docs/应用与识别规则.md)　·　[从源码构建](BUILDING.md)　·　[来源与许可](NOTICE.md)
 
 这是一个面向小米 HyperOS 4 的独立 LSPosed 模块，基于 [Leaf-tk / HyperPortal](https://github.com/Leaf-tk/HyperPortal) 与 [SednaMi / HyperHalo](https://github.com/SednaMi/HyperHalo) 修改。一个 APK 即可运行，保留系统自带的应用扩展服务。
 
@@ -27,10 +25,10 @@
 | 主要适配环境 | 小米 HyperOS 4、Android 17、arm64-v8a |
 | 安装下限 | Android 14。能安装不代表所有系统版本均能正常注入。 |
 | 模块环境 | Root、支持 API 102 的 LSPosed 框架 |
-| 独立包名 | `dev.dragshare.fusion` · 版本号 3 |
+| 独立包名 | `dev.dragshare.fusion` · 版本号 4 |
 
 1. 从 [Releases](https://github.com/Rememberthefan/Hyper-SuperDrag/releases) 下载所需版本的 APK，核对同版 SHA-256 后安装。无需替换系统应用。两个上游应用可以保留，建议避免同时启用处理同一手势的模块。
-2. 在 LSPosed 中启用「超级拖放」，选择**系统框架**、**系统界面**和要开始长按的来源应用。例如从抖音取图时，勾选 `com.ss.android.ugc.aweme`。只接收分享的应用通常无需勾选。
+2. 在 LSPosed 中启用「Hyper SuperDrag」，选择**系统框架**、**系统界面**和要开始长按的来源应用。例如从抖音取图时，勾选 `com.ss.android.ugc.aweme`。只接收分享的应用通常无需勾选。
 3. 保存作用域后自行重启设备。打开模块首页确认运行状态。若提示等待来源应用连接，进入已勾选的应用长按一次，再回首页查看。
 4. 第一次可用一张普通图片测试。长按约 0.8 秒，保持按住并向屏幕底部拖动。如果没有反应，先检查作用域、手势黑名单、长按时长和横屏设置。
 

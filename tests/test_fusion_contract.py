@@ -13,6 +13,25 @@ XPOSED = MAIN / "resources/META-INF/xposed"
 
 
 class FusionContractTests(unittest.TestCase):
+    def test_standalone_identity_and_visible_labels(self):
+        android = "{http://schemas.android.com/apk/res/android}"
+        config = (ROOT / "bridge/build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn('applicationId = "dev.dragshare.fusion"', config)
+        app = ET.parse(MAIN / "AndroidManifest.xml").find("application")
+        strings = {item.get("name"): item.text for item in
+                   ET.parse(MAIN / "res/values/strings.xml").findall("string")}
+        self.assertEqual("@string/app_name", app.get(android+"label"))
+        self.assertEqual("Hyper SuperDrag", strings["app_name"])
+        self.assertEqual("Hyper SuperDrag · 文本分词", strings["process_text_label"])
+        text = next(a for a in app.findall("activity")
+                    if a.get(android+"name").endswith(".TextSegmentationActivity"))
+        self.assertEqual("@string/process_text_label", text.get(android+"label"))
+        self.assertEqual("@string/process_text_label", text.find("intent-filter").get(android+"label"))
+        description = next(d for d in app.findall("meta-data") if d.get(android+"name") == "xposeddescription")
+        self.assertTrue(description.get(android+"value").startswith(strings["app_name"] + " · "))
+        ui = MAIN / "java/com/github/leaf/hyperportal/ui"
+        self.assertIn("title = stringResource(R.string.app_name)", (ui / "HomePage.kt").read_text(encoding="utf-8"))
+
     def test_all_original_app_and_text_rules_are_identical(self):
         src = (ROOT / "aes/src/dev/dragshare/catcher/DragRules.java").read_text(encoding="utf-8")
         rows = re.findall(r'^\s*"([^"]+\|[^"]+)"', src, re.M)

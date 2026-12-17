@@ -132,7 +132,7 @@ fun SettingsPage(bottomPadding: Dp) {
             Card(modifier = Modifier.nextBlock()) {
                 SwitchPreference(
                     title = "功能总开关",
-                    summary = if (masterSwitch) "超级拖放运行中（长按内容可触发传送门）" else "已暂停运行",
+                    summary = if (masterSwitch) "${stringResource(R.string.app_name)} 运行中，长按内容可触发传送门" else "已暂停运行",
                     checked = masterSwitch,
                     onCheckedChange = { checked ->
                         masterSwitch = checked

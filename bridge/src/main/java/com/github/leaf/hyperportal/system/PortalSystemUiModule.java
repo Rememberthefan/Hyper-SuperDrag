@@ -115,6 +115,7 @@ import static com.github.leaf.hyperportal.data.HyperPortalPreferences.normalizeI
 public final class PortalSystemUiModule {
 
     private static final String TAG = "HyperPortalSysUI";
+    private static final String CLIP_LABEL = "Hyper SuperDrag";
     private static final String ACTION_DRAG_STATE = "dev.dragshare.fusion.ACTION_DRAG_STATE";
     private static final String PORTAL_DRAG_MIME = "application/x-dragshare";
     private static final String ACTION_SHOW = "dev.dragshare.fusion.SHOW";
@@ -1470,7 +1471,7 @@ public final class PortalSystemUiModule {
                     } else if (!TextUtils.isEmpty(text)) {
                         ClipboardManager cm = (ClipboardManager) ctx.getSystemService(
                                 Context.CLIPBOARD_SERVICE);
-                        cm.setPrimaryClip(ClipData.newPlainText("超级拖放", text));
+                        cm.setPrimaryClip(ClipData.newPlainText(CLIP_LABEL, text));
                         toast("已复制到剪贴板");
                     }
                     return;
@@ -2311,8 +2312,10 @@ public final class PortalSystemUiModule {
             try {
                 if (uri != null && SYSUI_PROVIDER_AUTHORITY.equals(uri.getAuthority())) {
                     String mime = !TextUtils.isEmpty(imageMime) ? imageMime : "image/*";
-                    if ("com.ss.android.ugc.aweme".equals(targetPkg)
-                            || "com.ss.android.ugc.aweme.lite".equals(targetPkg)) {
+                    boolean mayBeImage = mime.startsWith("image/") || "*/*".equals(mime)
+                            || "application/octet-stream".equals(mime);
+                    if (mayBeImage && ("com.ss.android.ugc.aweme".equals(targetPkg)
+                            || "com.ss.android.ugc.aweme.lite".equals(targetPkg))) {
                         // A same-app drag can have an extensionless staging URI. Re-publish a
                         // verified, typed file from the module before opening the share page.
                         if (launchMediaRelay(ctx, uri, mime, targetPkg, targetActivity)) return;
@@ -2325,7 +2328,7 @@ public final class PortalSystemUiModule {
                         share.putExtra(Intent.EXTRA_TEXT, text);
                     }
                     share.setClipData(new ClipData(
-                            "HyperPortal", new String[]{mime}, new ClipData.Item(uri)));
+                            CLIP_LABEL, new String[]{mime}, new ClipData.Item(uri)));
                     share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     share.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     share.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -2386,7 +2389,7 @@ public final class PortalSystemUiModule {
                         send.setType(mime);
                         send.putExtra(Intent.EXTRA_STREAM, uri);
                         send.setClipData(new ClipData(
-                                "HyperPortal", new String[]{mime}, new ClipData.Item(uri)));
+                                CLIP_LABEL, new String[]{mime}, new ClipData.Item(uri)));
                         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         if (!TextUtils.isEmpty(text)) {
                             send.putExtra(Intent.EXTRA_TEXT, text);

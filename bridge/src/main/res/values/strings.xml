@@ -1,8 +1,9 @@
 <resources>
-    <string name="app_name">超级拖放</string>
+    <string name="app_name" translatable="false">Hyper SuperDrag</string>
+    <string name="process_text_label">Hyper SuperDrag · 文本分词</string>
     <string name="diagnostics_title">日志与调试</string>
     <string name="log_level_title">日志等级</string>
-    <string name="log_level_summary_off">关闭 超级拖放 的运行日志输出</string>
+    <string name="log_level_summary_off">关闭运行日志输出</string>
     <string name="log_level_summary">记录所选等级及更严重的日志；调试和详细等级仅建议排查问题时开启</string>
     <string-array name="log_level_entries">
         <item>关闭</item>

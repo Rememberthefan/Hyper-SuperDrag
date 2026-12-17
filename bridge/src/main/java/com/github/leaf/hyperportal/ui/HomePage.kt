@@ -35,12 +35,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.leaf.hyperportal.PortalShareContract
+import com.github.leaf.hyperportal.R
 import com.github.leaf.hyperportal.data.LsposedStatus
 import com.github.leaf.hyperportal.data.PortalStatus
 import com.github.leaf.hyperportal.data.PortalStatusRepository
@@ -100,7 +102,7 @@ fun HomePage(bottomPadding: Dp, resumeKey: Int, isCurrent: () -> Boolean) {
     LaunchedEffect(service) { if (service != null) refresh() }
 
     PortalPageScaffold(
-        title = "超级拖放",
+        title = stringResource(R.string.app_name),
         bottomPadding = bottomPadding,
         actions = {
             IconButton(onClick = {
@@ -287,9 +289,9 @@ private fun PortalStatusCard(
     val title = when {
         paused -> "已暂停运行"
         unknown -> "无法确认状态"
-        ready -> "超级拖放已激活"
+        ready -> "模块已激活"
         hooksOnly -> "等待来源应用连接"
-        problem -> "超级拖放未激活"
+        problem -> "模块未激活"
         else -> "正在检查…"
     }
     val summary = when {

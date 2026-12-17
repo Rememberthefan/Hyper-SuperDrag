@@ -4,6 +4,15 @@
 
 下面按修改日期记录功能演进。完整许可与第三方声明见 [NOTICE.md](NOTICE.md)。
 
+## [v1.0.3](https://github.com/Rememberthefan/Hyper-SuperDrag/releases/tag/v1.0.3) · 更名与分享分流
+
+2026-12-17 · Android versionCode 4
+
+- 将「超级拖放」更名为 **Hyper SuperDrag**，统一桌面、首页、设置、LSPosed 描述、系统选词菜单和剪贴板标签。独立包名、签名和数据目录保持不变。
+- 只有图片或格式待识别的文件进入抖音图片校验流程。明确为其他类型的文件继续使用常规分享流程。
+- 增加显示名与组件注册回归检查，补充抖音预览排查步骤。手动测试时可直接从分享页返回，无需选择收件人。
+- **已知限制**　抖音预览效果仍依赖接收端。静态缩略图不能证明原动画已丢失。本次没有增加实况照片支持。
+
 ## [v1.0.2](https://github.com/Rememberthefan/Hyper-SuperDrag/releases/tag/v1.0.2) · 抖音图片分享兼容性调整
 
 2026-12-17 · Android versionCode 3

@@ -47,9 +47,9 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
             android:taskAffinity="dev.dragshare.fusion.overlay"
-            android:label="@string/bigbang_overlay_title"
+            android:label="@string/process_text_label"
             android:theme="@style/Theme.HyperPortal.BigBangOverlay">
-            <intent-filter android:label="超级拖放 · 文本分词">
+            <intent-filter android:label="@string/process_text_label">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
@@ -104,7 +104,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="超级拖放 · 拖拽文字、图片与动图，直接分享或存入中转站。勾选系统框架、系统界面和需要长按取图的应用。" />
+            android:value="Hyper SuperDrag · 拖拽文字、图片与动图，直接分享或存入中转站。勾选系统框架、系统界面和需要长按取图的应用。" />
         <meta-data
             android:name="xposedminversion"
             android:value="102" />
