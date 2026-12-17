@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.jar binary
+bridge/src/main/assets/** -text
+bridge/src/main/resources/META-INF/xposed/** -text
+*.bat text eol=crlf

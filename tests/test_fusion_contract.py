@@ -1,0 +1,45 @@
+"""Keep the full Portal rule table and verify the public entry points of the fusion APK."""
+import hashlib
+import json
+import re
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from collections import Counter
+
+ROOT = Path(__file__).resolve().parents[1]
+MAIN = ROOT / "bridge/src/main"
+XPOSED = MAIN / "resources/META-INF/xposed"
+
+
+class FusionContractTests(unittest.TestCase):
+    def test_all_original_app_and_text_rules_are_identical(self):
+        src = (ROOT / "aes/src/dev/dragshare/catcher/DragRules.java").read_text(encoding="utf-8")
+        rows = re.findall(r'^\s*"([^"]+\|[^"]+)"', src, re.M)
+        self.assertEqual(hashlib.sha256("\n".join(rows).encode()).hexdigest(),
+                         "7b7bd89313ffa49df440faa0e75a9e0aef9acc6c966310957a439b4f033c4d95")
+        self.assertEqual(Counter(r.split("|")[2] for r in rows),
+                         dict(text=999, image=1026, file=22, video=13, web=36, compose=8, none=3))
+        apps = {r.split("|")[0] for r in rows}
+        self.assertEqual(len(apps), 149)
+        scope = set((XPOSED / "scope.list").read_text(encoding="utf-8").splitlines())
+        self.assertFalse(apps - scope)
+        self.assertTrue({"system", "com.android.systemui", "com.xiaomi.aicr", "org.telegram.messenger",
+                         "com.coolapk.market", "com.tencent.mm", "com.tencent.mobileqq", "com.sina.weibo",
+                         "com.ss.android.ugc.aweme", "com.xingin.xhs", "com.netease.cloudmusic",
+                         "tv.danmaku.bili", "com.zhihu.android"} <= scope)
+        self.assertIn("staticScope=false", (XPOSED / "module.prop").read_text(encoding="utf-8"))
+
+    def test_menu_keeps_dock_douyin_and_original_text_targets(self):
+        rules = json.loads((MAIN / "assets/target_rules.json").read_text(encoding="utf-8"))
+        keys = set(rules["defaultPinned"])
+        self.assertTrue({"builtin:transfer_dock", "builtin:copy", "builtin:segment", "builtin:search",
+                         "builtin:save", "builtin:share"} <= keys)
+        self.assertIn("com.ss.android.ugc.aweme/com.ss.android.ugc.aweme.share.ui.SystemShareNewActivity", keys)
+        self.assertTrue(any(r.get("package") == "com.ss.android.ugc.aweme" and not r.get("activityContains")
+                            for r in rules["rules"]))
+        android = "{http://schemas.android.com/apk/res/android}"
+        manifest = ET.parse(MAIN / "AndroidManifest.xml")
+        actions = [e.get(android+"name") for e in manifest.findall(".//activity/intent-filter/action")]
+        self.assertIn("android.intent.action.PROCESS_TEXT", actions)
+        self.assertEqual(manifest.find(".//provider").get(android+"authorities"), "dev.dragshare.fusion.files")

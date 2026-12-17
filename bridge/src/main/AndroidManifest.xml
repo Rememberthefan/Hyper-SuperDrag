@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+    <application
+        android:name=".HyperPortalApplication"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <provider
+            android:name=".PortalFileProvider"
+            android:authorities="dev.dragshare.fusion.files"
+            android:exported="true" />
+
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.BlacklistActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ui.TargetSettingsActivity"
+            android:exported="false" />
+
+        <!--
+          BigBang text segmentation. Exported because the LSPosed SystemUI module
+          runs under com.android.systemui's UID and must be able to launch it.
+          It only displays caller-supplied text.
+        -->
+        <activity
+            android:name=".bigbang.TextSegmentationActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity="dev.dragshare.fusion.overlay"
+            android:label="@string/bigbang_overlay_title"
+            android:theme="@style/Theme.HyperPortal.BigBangOverlay">
+            <intent-filter android:label="超级拖放 · 文本分词">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          Development aid: asks libxposed (API 102) to hot-reload this module into
+          the running system_server / SystemUI, so a rebuilt module can be
+          verified without rebooting. Only adb shell / root / system may trigger.
+        -->
+        <receiver
+            android:name=".HotReloadReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.dragshare.fusion.HOT_RELOAD" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Transparent BAL trampoline for image shares launched from SystemUI. -->
+        <activity
+            android:name=".ShareProxyActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity="dev.dragshare.fusion.overlay"
+            android:theme="@style/Theme.HyperPortal.ShareProxy" />
+
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="超级拖放 · 拖拽文字、图片与动图，直接分享或存入中转站。勾选系统框架、系统界面和需要长按取图的应用。" />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="102" />
+    </application>
+</manifest>

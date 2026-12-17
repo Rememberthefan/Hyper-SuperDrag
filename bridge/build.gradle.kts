@@ -1,0 +1,111 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+// PR runners have no signing secrets. Their APKs are signed by a separate,
+// trusted workflow after the build; ordinary local/release builds still require
+// the release keystore and never fall back to the debug key.
+val unsignedBuild = providers.gradleProperty("hyperportal.unsigned")
+    .map { it.toBooleanStrict() }.getOrElse(false)
+
+android {
+    namespace = "com.github.leaf.hyperportal"
+    compileSdk = 37
+    ndkVersion = "26.1.10909125"
+
+    defaultConfig {
+        applicationId = "dev.dragshare.fusion"
+        minSdk = 34
+        targetSdk = 37
+        versionCode = 1
+        versionName = "1.0.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    signingConfigs {
+        if (!unsignedBuild) create("release") {
+            val signingDir = rootProject.file(providers.gradleProperty("superdrag.signDir").orElse(".sign").get())
+            val credentials = signingDir.resolve("qianming.txt")
+            if (!credentials.isFile) {
+                throw GradleException(
+                    "Missing .sign/qianming.txt. Put the release keystore and qianming.txt in .sign/ (git-ignored).",
+                )
+            }
+            val lines = credentials.readLines().map { it.trim() }
+            fun signingValue(key: String): String {
+                val index = lines.indexOf(key)
+                if (index < 0 || index + 1 >= lines.size || lines[index + 1].isEmpty()) {
+                    throw GradleException("Missing $key in ${credentials.path}")
+                }
+                return lines[index + 1]
+            }
+            storeFile = signingDir.resolve("my-release-key.jks")
+            storePassword = signingValue("KEYSTORE_PASSWORD")
+            keyAlias = signingValue("ALIAS")
+            keyPassword = signingValue("KEY_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        release {
+            // Pass -Phyperportal.minify=true for the public R8 release.
+            isMinifyEnabled = (project.findProperty("hyperportal.minify") as String?)?.toBoolean() ?: false
+            isShrinkResources = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            signingConfig = if (unsignedBuild) null else signingConfigs.getByName("release")
+        }
+        debug {
+            signingConfig = if (unsignedBuild) null else signingConfigs.getByName("release")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    sourceSets.named("main") {
+        java.srcDir("../shared/src/main/java")
+        java.srcDir("../aes/src")
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+        resources {
+            merges += "META-INF/xposed/*"
+        }
+    }
+}
+
+dependencies {
+    compileOnly(libs.libxposed.api)
+    implementation(libs.libxposed.service)
+    implementation(libs.activity.compose)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons.extended)
+    implementation(libs.kotlinx.coroutines.android)
+
+    implementation(libs.miuix.ui.android)
+    implementation(libs.miuix.preference.android)
+    implementation(libs.miuix.icons.android)
+    implementation(libs.miuix.blur.android)
+    implementation(libs.zxing.core)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.libxposed.api)
+}
