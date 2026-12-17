@@ -64,6 +64,7 @@ import com.github.leaf.hyperportal.ocr.AicrOcrClient;
 import com.github.leaf.hyperportal.target.ShareTargetEntry;
 import com.github.leaf.hyperportal.target.TargetConfig;
 import com.github.leaf.hyperportal.target.TargetRanker;
+import com.github.leaf.hyperportal.target.HaloTextTargets;
 import com.github.leaf.hyperportal.target.BuiltInIconDrawable;
 import com.github.leaf.hyperportal.target.TargetRepository;
 import com.github.leaf.hyperportal.target.TargetRuleStore;
@@ -1404,7 +1405,8 @@ public final class PortalSystemUiModule {
                 mCachedShareTargets = TargetRepository.queryShareTargets(mContext);
                 mLastShareTargetsQueryTime = now;
             }
-            candidates.addAll(mCachedShareTargets);
+            candidates.addAll(HaloTextTargets.forPayload(
+                    mCachedShareTargets, text, !isImage && contentKinds.contains("text")));
             List<ShareTargetEntry> ordered = TargetRanker.rank(
                     mContext, candidates, contentKinds, config);
             List<AppTarget> targets = new ArrayList<>(ordered.size());
@@ -1419,6 +1421,19 @@ public final class PortalSystemUiModule {
         }
 
         private DropAction createTargetAction(final ShareTargetEntry entry) {
+            if (HaloTextTargets.ROUTE.equals(entry.action) || HaloTextTargets.PROCESS.equals(entry.action)) {
+                final List<ShareTargetEntry> available = mCachedShareTargets;
+                return (ctx, payload) -> {
+                    if (!executeBackground(() -> {
+                        try {
+                            if (HaloTextTargets.open(ctx, entry, payload.text, available)) return;
+                        } catch (Throwable error) {
+                            PortalLog.w(TAG, "Text target unavailable: " + entry.packageName, error);
+                        }
+                        toastAsync("无法打开 " + entry.label);
+                    })) toast("无法打开 " + entry.label);
+                };
+            }
             return (ctx, payload) -> {
                 final String text = payload.text;
                 final Bitmap bmp = payload.bitmap != null
@@ -1433,7 +1448,7 @@ public final class PortalSystemUiModule {
                     } else if (!TextUtils.isEmpty(text)) {
                         ClipboardManager cm = (ClipboardManager) ctx.getSystemService(
                                 Context.CLIPBOARD_SERVICE);
-                        cm.setPrimaryClip(ClipData.newPlainText("HyperPortal", text));
+                        cm.setPrimaryClip(ClipData.newPlainText("超级拖放", text));
                         toast("已复制到剪贴板");
                     }
                     return;

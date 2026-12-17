@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// From SednaMi/HyperHalo v0.4.1.
+package com.hyperhalo.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BigBangTokenizerTest {
+
+    @Test
+    fun preservesExplicitAndBareUrlsAsSingleChips() {
+        val raw = "项目地址 https://github.com/octocat/hello-world?tab=1，备用 b23.tv/BV1xx411c7mD 快来看看"
+        val tokens = BigBangTokenizer.tokenize(raw)
+
+        val urlTokens = tokens.filter { it.kind == TokenKind.URL }
+        assertEquals(2, urlTokens.size)
+        assertEquals("https://github.com/octocat/hello-world?tab=1", urlTokens[0].text)
+        assertEquals("b23.tv/BV1xx411c7mD", urlTokens[1].text)
+        assertTrue(tokens.any { it.kind == TokenKind.PUNCT && it.text == "，" })
+    }
+
+    @Test
+    fun protectsCompoundAsciiAndSegmentsMixedChineseEnglish() {
+        val raw = "升级 HyperOS 4 v0.3.0 联系 test.user@example.com，小米15 Pro-Max 很流畅！"
+        val tokens = BigBangTokenizer.tokenize(raw)
+        val texts = tokens.map { it.text }
+
+        assertTrue("Expected HyperOS token in $texts", "HyperOS" in texts)
+        assertTrue("Expected 4 token in $texts", "4" in texts)
+        assertTrue("Expected v0.3.0 protected token in $texts", "v0.3.0" in texts)
+        assertTrue("Expected email protected token in $texts", "test.user@example.com" in texts)
+        assertTrue("Expected Pro-Max protected token in $texts", "Pro-Max" in texts)
+        assertEquals(TokenKind.PUNCT, tokens.last().kind)
+    }
+
+    @Test
+    fun refinesLongPureCjkSentencesIntoReadableChips() {
+        val raw = "明天去深圳万象城的苹果店买新手机和耳机"
+        val tokens = BigBangTokenizer.tokenize(raw)
+
+        assertTrue("Expected multiple CJK chips, got $tokens", tokens.size >= 4)
+        assertEquals(raw, tokens.joinToString("") { it.text })
+    }
+
+    @Test
+    fun joinsSelectedTokensInOriginalOrderWithSmartSpacing() {
+        val tokens = listOf(
+            BigBangToken(0, "在", TokenKind.WORD),
+            BigBangToken(1, "深圳", TokenKind.WORD),
+            BigBangToken(2, "万象城", TokenKind.WORD),
+            BigBangToken(3, "体验", TokenKind.WORD),
+            BigBangToken(4, "HyperOS", TokenKind.WORD),
+            BigBangToken(5, "4", TokenKind.WORD),
+            BigBangToken(6, "!", TokenKind.PUNCT)
+        )
+
+        // Empty selection -> ""
+        assertEquals("", BigBangTokenizer.joinSelectedTokens(tokens, emptySet()))
+
+        // Out-of-order selection indices still concatenate in original text order
+        assertEquals(
+            "深圳万象城",
+            BigBangTokenizer.joinSelectedTokens(tokens, setOf(2, 1))
+        )
+
+        // Space inserted ONLY between ASCII letter/digit boundaries
+        assertEquals(
+            "HyperOS 4",
+            BigBangTokenizer.joinSelectedTokens(tokens, setOf(5, 4))
+        )
+
+        // Mixed CJK + ASCII + punct
+        assertEquals(
+            "深圳万象城HyperOS 4!",
+            BigBangTokenizer.joinSelectedTokens(tokens, setOf(6, 4, 2, 1, 5))
+        )
+    }
+
+    @Test
+    fun collapsesEmojiObfuscatedUrlIntoSingleCleanUrlChip() {
+        val raw = "快看https://github.com/😀foo/bar不错"
+        val tokens = BigBangTokenizer.tokenize(raw)
+        val urlTokens = tokens.filter { it.kind == TokenKind.URL }
+        assertEquals(1, urlTokens.size)
+        assertEquals("https://github.com/foo/bar", urlTokens[0].text)
+        assertTrue(tokens.any { it.kind == TokenKind.WORD && it.text == "快看" })
+        assertTrue(tokens.any { it.kind == TokenKind.WORD && it.text == "不错" })
+    }
+
+    @Test
+    fun preservesParagraphsMergesConsecutivePunctuationAndResolvesAnchor() {
+        val raw = "第一段内容……\u200B\n\n第二段在这里！？\n第三段结尾"
+        val tokens = BigBangTokenizer.tokenize(raw)
+
+        assertTrue(tokens.none { it.text.isBlank() || it.text.contains('\u200B') })
+        assertTrue(tokens.any { it.kind == TokenKind.PUNCT && it.text == "……" })
+        assertTrue(tokens.any { it.kind == TokenKind.PUNCT && it.text == "！？" })
+
+        val para0 = tokens.filter { it.paragraphIndex == 0 }
+        val para1 = tokens.filter { it.paragraphIndex == 1 }
+        val para2 = tokens.filter { it.paragraphIndex == 2 }
+        assertTrue(para0.isNotEmpty() && para1.isNotEmpty() && para2.isNotEmpty())
+
+        val joined = BigBangTokenizer.joinSelectedTokens(
+            tokens,
+            setOf(para0.first().index, para1.first().index)
+        )
+        assertTrue(joined.contains('\n'))
+
+        val secondParaStart = raw.indexOf("第二段")
+        assertEquals(1, BigBangTokenizer.resolveAnchorParagraph(tokens, anchorCharOffset = secondParaStart))
+        assertEquals(2, BigBangTokenizer.resolveAnchorParagraph(tokens, anchorParagraphRatio = 0.95f))
+    }
+
+    @Test
+    fun collapsesSpacedObfuscationCjkInsideUrlWithoutMergingNormalConjunctions() {
+        val obfuscated = "网盘链接 https://1827929890.share.12 删3pan.cn/123pan/khcujv-iVF0d?pwd=mmgg# 提取码"
+        val tokens = BigBangTokenizer.tokenize(obfuscated)
+        val urlTokens = tokens.filter { it.kind == TokenKind.URL }
+        assertEquals(1, urlTokens.size)
+        assertEquals("https://1827929890.share.123pan.cn/123pan/khcujv-iVF0d?pwd=mmgg#", urlTokens[0].text)
+
+        val bothSpaces = "https://1827929890.share.12 删 3pan.cn/123pan/khcujv-iVF0d?pwd=mmgg#"
+        val bothSpaceUrls = BigBangTokenizer.tokenize(bothSpaces).filter { it.kind == TokenKind.URL }
+        assertEquals(1, bothSpaceUrls.size)
+        assertEquals("https://1827929890.share.123pan.cn/123pan/khcujv-iVF0d?pwd=mmgg#", bothSpaceUrls[0].text)
+
+        // Normal Chinese conjunction between two separate URLs must NOT be merged
+        val twoUrls = "对比 a.com 和 b.com 哪个快"
+        val splitUrls = BigBangTokenizer.tokenize(twoUrls).filter { it.kind == TokenKind.URL }
+        assertEquals(2, splitUrls.size)
+        assertEquals("a.com", splitUrls[0].text)
+        assertEquals("b.com", splitUrls[1].text)
+    }
+
+    @Test
+    fun seamlesslyJoinsAdjacentUrlFragmentsAndRoutesDirectInBrowser() {
+        val tokens = listOf(
+            BigBangToken(0, "https://1827929890.share.12", TokenKind.URL),
+            BigBangToken(1, "3pan.cn/123pan/khcujv-iVF0d?pwd=mmgg#", TokenKind.URL),
+            BigBangToken(2, "https://example.com/other", TokenKind.URL)
+        )
+
+        // Adjacent URL fragment without http(s):// joins seamlessly without space
+        val stitched = BigBangTokenizer.joinSelectedTokens(tokens, setOf(0, 1))
+        assertEquals("https://1827929890.share.123pan.cn/123pan/khcujv-iVF0d?pwd=mmgg#", stitched)
+
+        // Two distinct full URLs still keep a space between them
+        val twoFull = BigBangTokenizer.joinSelectedTokens(tokens, setOf(0, 2))
+        assertEquals("https://1827929890.share.12 https://example.com/other", twoFull)
+        assertFalse(UrlExtractor.isDirectUrlQuery(twoFull))
+
+        // Spaced URL fragments still qualify as direct URL query and open directly in browser
+        val spacedFragment = "https://1827929890.share.12 3pan.cn/123pan/khcujv-iVF0d?pwd=mmgg#"
+        assertTrue(UrlExtractor.isDirectUrlQuery(spacedFragment))
+        assertEquals(
+            "https://1827929890.share.123pan.cn/123pan/khcujv-iVF0d?pwd=mmgg#",
+            UrlExtractor.resolveDirectUrl(spacedFragment)
+        )
+
+        val browserRule = IntentRouter.builtInRules.first { it.id == "browser" }
+        assertEquals(
+            "https://1827929890.share.123pan.cn/123pan/khcujv-iVF0d?pwd=mmgg#",
+            IntentRouter.buildTargetUri(browserRule, spacedFragment, manualSelection = true)
+        )
+    }
+
+    @Test
+    fun keepsBracketedEmojiTagsIntactAsSingleTokens() {
+        val raw = "太强了[酷币][滑稽]真的[doge]！"
+        val tokens = BigBangTokenizer.tokenize(raw)
+        val texts = tokens.map { it.text }
+
+        assertTrue("Expected [酷币] as a single token in $texts", "[酷币]" in texts)
+        assertTrue("Expected [滑稽] as a single token in $texts", "[滑稽]" in texts)
+        assertTrue("Expected [doge] as a single token in $texts", "[doge]" in texts)
+        assertFalse("Must not split '[' into separate punct token in $texts", "[" in texts)
+        assertFalse("Must not split '][' into separate punct token in $texts", "][" in texts)
+        assertEquals(raw, tokens.joinToString("") { it.text })
+    }
+
+    @Test
+    fun resolvesAnchorParagraphUsingVisualHeightWhenParagraphLengthsVary() {
+        val raw = """
+            原文：Antigravity 官方发布了后台日志狂写硬盘问题的修复。CLI 在 12 月 15 日发了 1.5.31，更新日志说后台任务日志改为只追加新输出。桌面版 2.40.1（更新日志标注 12 月 14 日）说会减少活跃会话和长时间后台命令期间的磁盘写入，逐步推送，可能还没到你手上。
+
+            后台命令只要还在输出，agy 就每秒把整份任务日志从头重写一遍，日志越长，写得越多。
+
+            后果是大量反复写盘。issue 发起人在 agy 1.5.11 和 Linux 上实测：一份 25MB 的日志，约 3.5 小时里进程累计写入 287GB，这是他一个人的数据。报告人和评论者担心，这会白白消耗 SSD 寿命。评论区有 4 位 macOS 用户、2 位 Windows 用户（其中 1 位用桌面版）贴了自测数据。
+
+            我没有实测 1.5.31，这条 issue 截至 12 月 15 日还开着。X 上有位 Windows 用户称，他的桌面版 2.40.1 开了不到 2 小时，两个进程合计写了 5.7GB，只是他一个人的反馈。
+
+            升级和检查：
+            1. 运行 agy --version，低于 1.5.31 就运行 agy update，桌面版可升到 2.40.1 以上。
+            2. Linux 或 macOS 上用 CLI 的，可以看一眼大于 10 MiB 的任务日志：
+            find ~/.gemini/antigravity-cli/brain -path '*/tasks/task-*.log' -size +10M -exec ls -lh {} +
+            它只适用于 Linux 和 macOS 上的 CLI。
+
+            你那边已经升到新版本了吗？
+            #Antigravity #AI编程 #谷歌 #SSD #程序员
+        """.trimIndent()
+        val tokens = BigBangTokenizer.tokenize(raw)
+
+        // Paragraph 3 ("我没有实测 1.5.31...") sits around 50%..60% of the visual height;
+        // linear paragraph-count mapping used to jump down to paragraph 6 ("2. Linux 或 macOS...").
+        for (ratio in listOf(0.50f, 0.55f, 0.60f)) {
+            assertEquals(
+                "Expected ratio=$ratio to resolve to paragraph 3",
+                3,
+                BigBangTokenizer.resolveAnchorParagraph(tokens, anchorParagraphRatio = ratio, rawText = raw)
+            )
+        }
+        assertEquals(0, BigBangTokenizer.resolveAnchorParagraph(tokens, anchorParagraphRatio = 0.05f, rawText = raw))
+        val maxPara = tokens.maxOf { it.paragraphIndex }
+        assertEquals(maxPara, BigBangTokenizer.resolveAnchorParagraph(tokens, anchorParagraphRatio = 0.98f, rawText = raw))
+    }
+}

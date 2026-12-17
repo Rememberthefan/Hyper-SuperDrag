@@ -126,6 +126,11 @@ public final class TargetRepository {
                     rule.deeplink,
                     rule.contentKinds));
         }
+        // A failed optional route must never hide existing share activities.
+        try {
+            result.addAll(HaloTextTargets.discover(context, result));
+        } catch (Throwable ignored) {
+        }
         return result;
     }
 
@@ -164,6 +169,9 @@ public final class TargetRepository {
             }
             String key = pkg + "/" + activity;
             MutableTarget target = byKey.get(key);
+            // A wildcard lookup also returns image-only and text-only handlers.
+            // Never widen an already discovered handler to the opposite type.
+            if (target != null && "*/*".equals(mime)) continue;
             if (target == null) {
                 target = new MutableTarget();
                 target.key = key;

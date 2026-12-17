@@ -4,6 +4,15 @@
 
 下面按修改日期记录功能演进。完整许可与第三方声明见 [NOTICE.md](NOTICE.md)。
 
+## [v1.0.1](https://github.com/Rememberthefan/Hyper-SuperDrag/releases/tag/v1.0.1) · 文字识别与应用推荐
+
+2026-12-17 · Android versionCode 2
+
+- 在原有文字、图片和混排识别的基础上，接入 HyperHalo 的分词、网址提取及文本路由。链接、购物口令、快递单号、网盘地址和 BV 号可以触发相关应用推荐。
+- 推荐作用域从 156 项扩展到 174 项，包含系统组件。保留原规则表的 999 条文字规则和 1,026 条图片规则，补充规则和分词回归测试。
+- 新增独立版启用说明与应用规则清单。可用同一条图文分别测试正文和图片，确认两者对应的拖拽目标不同。
+- **已知问题**　从抖音评论区拖回抖音分享时，部分图片可能只显示占位图。后续版本调整了交付方式。
+
 ## [v1.0.0](https://github.com/Rememberthefan/Hyper-SuperDrag/releases/tag/v1.0.0) · 首次整合 · 历史测试版
 
 2026-12-17 · Android versionCode 1

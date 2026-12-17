@@ -9,7 +9,7 @@ Hyper SuperDrag 是独立维护的修改版。修改日期为 **2026 年 12 月 
 | 上游 | 版本与许可证 | 在本项目中的用途 |
 |---|---|---|
 | [Leaf-tk / HyperPortal](https://github.com/Leaf-tk/HyperPortal/tree/00382f57fe26b85ed9fced95c4269d4d7e49ecf6) 及贡献者 | [v0.2.5 · GPL v3](https://github.com/Leaf-tk/HyperPortal/blob/00382f57fe26b85ed9fced95c4269d4d7e49ecf6/LICENSE) | 基础工程、来源控件识别、手势、中转站、系统界面拖拽栏、文本处理、设置页和应用规则。主要位置为 `aes/src`、`shared/src` 和 `bridge/src/main/java/com/github/leaf/hyperportal`。|
-| [SednaMi / HyperHalo](https://github.com/SednaMi/HyperHalo/tree/227765cff5fcfc2274b43085e47f9bfce1b8d90d) 及贡献者 | [v0.4.1 · GPL v3](https://github.com/SednaMi/HyperHalo/blob/227765cff5fcfc2274b43085e47f9bfce1b8d90d/LICENSE) | 动图提取、反射适配、GIF 编码及相应测试。主要位置为 `bridge/src/main/java/com/hyperhalo` 和对应测试目录。|
+| [SednaMi / HyperHalo](https://github.com/SednaMi/HyperHalo/tree/227765cff5fcfc2274b43085e47f9bfce1b8d90d) 及贡献者 | [v0.4.1 · GPL v3](https://github.com/SednaMi/HyperHalo/blob/227765cff5fcfc2274b43085e47f9bfce1b8d90d/LICENSE) | 动图提取、反射适配、GIF 编码及相应测试，以及分词、网址提取、文本对象、应用路由与相关测试。主要位置为 `bridge/src/main/java/com/hyperhalo` 和对应测试目录。|
 
 本项目将来源应用接入、拖拽手势和系统端功能合并到单个独立 APK，调整包标识、文件暂存与权限交接，并提供独立配置和构建方式。上游的 Java 命名空间与部分类名为兼容 JNI 和模块入口而保留。应用名称与商标归各自权利人所有。上游作者、手机厂商及适配应用均未被列为本项目的发布者或背书方。
 

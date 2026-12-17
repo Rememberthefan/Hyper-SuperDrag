@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// From SednaMi/HyperHalo v0.4.1.
+package com.hyperhalo.core
+
+import java.text.BreakIterator
+import java.util.Locale
+import kotlin.math.ceil
+
+enum class TokenKind {
+    WORD,
+    URL,
+    PUNCT
+}
+
+data class BigBangToken(
+    val index: Int,
+    val text: String,
+    val kind: TokenKind,
+    val paragraphIndex: Int = 0,
+    val startOffset: Int = 0,
+    val endOffset: Int = 0
+)
+
+/**
+ * Pure Kotlin/Java offline tokenizer for HyperHalo BigBang (文字大爆炸).
+ * Zero NDK / native dependencies; preserves original line breaks/paragraphs,
+ * merges consecutive punctuation clusters, removes empty/invisible capsules,
+ * and preserves URLs and compound ASCII tokens unbroken.
+ */
+object BigBangTokenizer {
+
+    // Keep bracketed emoji/sticker tags like [酷币], [滑稽], [doge] and compound ASCII tokens unbroken.
+    private val atomicSegmentRegex = Regex(
+        """\[[^\s\[\]]{1,12}\]|[A-Za-z0-9]+(?:[._\-+@][A-Za-z0-9]+)+"""
+    )
+    private val invisibleCharsRegex = Regex("""[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]""")
+
+    private val cjkParticles = setOf(
+        '的', '了', '在', '是', '和', '与', '或', '把', '被',
+        '给', '向', '去', '到', '从', '对', '但', '而', '及', '等'
+    )
+
+    fun tokenize(
+        rawText: String,
+        customCleanRules: List<UrlCleanRule> = emptyList()
+    ): List<BigBangToken> {
+        if (rawText.isBlank()) return emptyList()
+
+        val result = mutableListOf<BigBangToken>()
+        val len = rawText.length
+        var lineStart = 0
+        var paragraphIndex = 0
+
+        while (lineStart <= len) {
+            var lineEnd = lineStart
+            while (lineEnd < len && rawText[lineEnd] != '\n' && rawText[lineEnd] != '\r') {
+                lineEnd++
+            }
+            val line = rawText.substring(lineStart, lineEnd)
+            val beforeCount = result.size
+            if (line.isNotBlank()) {
+                tokenizeParagraphLine(
+                    line = line,
+                    baseOffset = lineStart,
+                    paragraphIndex = paragraphIndex,
+                    customCleanRules = customCleanRules,
+                    out = result
+                )
+            }
+            if (result.size > beforeCount) {
+                paragraphIndex++
+            }
+
+            if (lineEnd >= len) break
+            lineStart = if (rawText[lineEnd] == '\r' && lineEnd + 1 < len && rawText[lineEnd + 1] == '\n') {
+                lineEnd + 2
+            } else {
+                lineEnd + 1
+            }
+        }
+
+        return mergeConsecutivePunctuation(result)
+    }
+
+    private const val ESTIMATED_CHARS_PER_LINE = 22f
+
+    private data class ParagraphVisualSpan(
+        val paragraphIndex: Int,
+        val topLine: Float,
+        val bottomLine: Float
+    )
+
+    /**
+     * Resolves the paragraph index nearest to [anchorCharOffset] (exact TextView offset)
+     * or [anchorParagraphRatio] (0f..1f estimated from touchY inside contentRect).
+     */
+    fun resolveAnchorParagraph(
+        tokens: List<BigBangToken>,
+        anchorCharOffset: Int = -1,
+        anchorParagraphRatio: Float = -1f,
+        rawText: String = ""
+    ): Int {
+        if (tokens.isEmpty()) return -1
+        if (anchorCharOffset >= 0) {
+            val exact = tokens.firstOrNull { anchorCharOffset in it.startOffset..it.endOffset }
+            if (exact != null) return exact.paragraphIndex
+            val nearest = tokens.minByOrNull { token ->
+                when {
+                    anchorCharOffset < token.startOffset -> token.startOffset - anchorCharOffset
+                    anchorCharOffset > token.endOffset -> anchorCharOffset - token.endOffset
+                    else -> 0
+                }
+            }
+            if (nearest != null) return nearest.paragraphIndex
+        }
+        if (anchorParagraphRatio in 0f..1f) {
+            val maxPara = tokens.maxOf { it.paragraphIndex }
+            if (maxPara <= 0) return 0
+            val (spans, totalLines) = if (rawText.isNotBlank()) {
+                buildVisualSpansFromRawText(rawText)
+            } else {
+                buildVisualSpansFromTokens(tokens)
+            }
+            if (spans.isEmpty() || totalLines <= 0f) return 0
+            val targetLine = anchorParagraphRatio.coerceIn(0f, 1f) * totalLines
+            val hit = spans.firstOrNull { targetLine in it.topLine..it.bottomLine }
+                ?: spans.minByOrNull { span ->
+                    when {
+                        targetLine < span.topLine -> span.topLine - targetLine
+                        targetLine > span.bottomLine -> targetLine - span.bottomLine
+                        else -> 0f
+                    }
+                }
+            return (hit?.paragraphIndex ?: 0).coerceIn(0, maxPara)
+        }
+        return -1
+    }
+
+    private fun estimateVisualWidth(text: String): Float {
+        var width = 0f
+        for (ch in text) {
+            width += when {
+                ch.isWhitespace() -> 0.4f
+                ch.code < 128 -> 0.55f
+                else -> 1.0f
+            }
+        }
+        return width
+    }
+
+    private fun buildVisualSpansFromRawText(rawText: String): Pair<List<ParagraphVisualSpan>, Float> {
+        val spans = mutableListOf<ParagraphVisualSpan>()
+        val len = rawText.length
+        var lineStart = 0
+        var paragraphIndex = 0
+        var cursorLine = 0f
+
+        while (lineStart <= len) {
+            var lineEnd = lineStart
+            while (lineEnd < len && rawText[lineEnd] != '\n' && rawText[lineEnd] != '\r') {
+                lineEnd++
+            }
+            val line = rawText.substring(lineStart, lineEnd)
+            val cleaned = cleanVisibleToken(line)
+            if (cleaned.isNotEmpty()) {
+                val lineCount = ceil(estimateVisualWidth(cleaned) / ESTIMATED_CHARS_PER_LINE).coerceAtLeast(1f)
+                val top = cursorLine
+                val bottom = top + lineCount
+                spans += ParagraphVisualSpan(paragraphIndex, top, bottom)
+                cursorLine = bottom + 0.35f
+                paragraphIndex++
+            } else if (spans.isNotEmpty()) {
+                cursorLine += 1.0f
+            }
+
+            if (lineEnd >= len) break
+            lineStart = if (rawText[lineEnd] == '\r' && lineEnd + 1 < len && rawText[lineEnd + 1] == '\n') {
+                lineEnd + 2
+            } else {
+                lineEnd + 1
+            }
+        }
+        if (spans.isEmpty()) return emptyList<ParagraphVisualSpan>() to 0f
+        val totalLines = maxOf(spans.last().bottomLine, cursorLine - 0.35f).coerceAtLeast(1f)
+        return spans to totalLines
+    }
+
+    private fun buildVisualSpansFromTokens(tokens: List<BigBangToken>): Pair<List<ParagraphVisualSpan>, Float> {
+        val grouped = tokens.groupBy { it.paragraphIndex }.toSortedMap()
+        if (grouped.isEmpty()) return emptyList<ParagraphVisualSpan>() to 0f
+        val spans = mutableListOf<ParagraphVisualSpan>()
+        var cursorLine = 0f
+        for ((paraIdx, paraTokens) in grouped) {
+            var width = 0f
+            for (token in paraTokens) {
+                width += estimateVisualWidth(token.text)
+            }
+            val lineCount = ceil(width / ESTIMATED_CHARS_PER_LINE).coerceAtLeast(1f)
+            val top = cursorLine
+            val bottom = top + lineCount
+            spans += ParagraphVisualSpan(paraIdx, top, bottom)
+            cursorLine = bottom + 0.35f
+        }
+        val totalLines = spans.last().bottomLine.coerceAtLeast(1f)
+        return spans to totalLines
+    }
+
+    fun joinSelectedTokens(tokens: List<BigBangToken>, selectedIndices: Set<Int>): String {
+        if (tokens.isEmpty() || selectedIndices.isEmpty()) return ""
+        val selected = tokens
+            .filter { it.index in selectedIndices }
+            .sortedBy { it.index }
+        if (selected.isEmpty()) return ""
+
+        val sb = StringBuilder()
+        var prevToken: BigBangToken? = null
+        for (token in selected) {
+            val current = token.text
+            if (current.isEmpty()) continue
+            if (prevToken != null) {
+                if (token.paragraphIndex != prevToken.paragraphIndex) {
+                    sb.append('\n')
+                } else if (!shouldConcatenateUrlFragment(prevToken, token) &&
+                    needsSpaceBetween(prevToken.text, current)
+                ) {
+                    sb.append(' ')
+                }
+            }
+            sb.append(current)
+            prevToken = token
+        }
+        return sb.toString()
+    }
+
+    private fun tokenizeParagraphLine(
+        line: String,
+        baseOffset: Int,
+        paragraphIndex: Int,
+        customCleanRules: List<UrlCleanRule>,
+        out: MutableList<BigBangToken>
+    ) {
+        val urlSpans = UrlExtractor.findUrlSpans(line, customCleanRules).sortedBy { it.start }
+        var cursor = 0
+        for (span in urlSpans) {
+            if (span.start < cursor) continue
+            if (span.start > cursor) {
+                appendNonUrlSegment(
+                    segment = line.substring(cursor, span.start),
+                    baseOffset = baseOffset + cursor,
+                    paragraphIndex = paragraphIndex,
+                    out = out
+                )
+            }
+            val urlText = cleanVisibleToken(span.rawText)
+            if (urlText.isNotEmpty()) {
+                out += BigBangToken(
+                    index = out.size,
+                    text = urlText,
+                    kind = TokenKind.URL,
+                    paragraphIndex = paragraphIndex,
+                    startOffset = baseOffset + span.start,
+                    endOffset = baseOffset + span.end
+                )
+            }
+            cursor = span.end
+        }
+        if (cursor < line.length) {
+            appendNonUrlSegment(
+                segment = line.substring(cursor),
+                baseOffset = baseOffset + cursor,
+                paragraphIndex = paragraphIndex,
+                out = out
+            )
+        }
+    }
+
+    private fun appendNonUrlSegment(
+        segment: String,
+        baseOffset: Int,
+        paragraphIndex: Int,
+        out: MutableList<BigBangToken>
+    ) {
+        if (segment.isBlank()) return
+
+        var cursor = 0
+        for (match in atomicSegmentRegex.findAll(segment)) {
+            val start = match.range.first
+            val end = match.range.last + 1
+            if (start < cursor) continue
+            if (start > cursor) {
+                appendBreakIteratorSegment(
+                    segment = segment.substring(cursor, start),
+                    baseOffset = baseOffset + cursor,
+                    paragraphIndex = paragraphIndex,
+                    out = out
+                )
+            }
+            val value = cleanVisibleToken(match.value)
+            if (value.isNotEmpty()) {
+                out += BigBangToken(
+                    index = out.size,
+                    text = value,
+                    kind = TokenKind.WORD,
+                    paragraphIndex = paragraphIndex,
+                    startOffset = baseOffset + start,
+                    endOffset = baseOffset + end
+                )
+            }
+            cursor = end
+        }
+        if (cursor < segment.length) {
+            appendBreakIteratorSegment(
+                segment = segment.substring(cursor),
+                baseOffset = baseOffset + cursor,
+                paragraphIndex = paragraphIndex,
+                out = out
+            )
+        }
+    }
+
+    private fun appendBreakIteratorSegment(
+        segment: String,
+        baseOffset: Int,
+        paragraphIndex: Int,
+        out: MutableList<BigBangToken>
+    ) {
+        if (segment.isBlank()) return
+
+        val iterator = BreakIterator.getWordInstance(Locale.CHINA)
+        iterator.setText(segment)
+        var start = iterator.first()
+        var end = iterator.next()
+        while (end != BreakIterator.DONE) {
+            val piece = cleanVisibleToken(segment.substring(start, end))
+            if (piece.isNotEmpty()) {
+                if (isPunctuationOnly(piece)) {
+                    out += BigBangToken(
+                        index = out.size,
+                        text = piece,
+                        kind = TokenKind.PUNCT,
+                        paragraphIndex = paragraphIndex,
+                        startOffset = baseOffset + start,
+                        endOffset = baseOffset + end
+                    )
+                } else if (piece.length > 6 && isPureCjk(piece)) {
+                    var subOffset = start
+                    for (sub in refineLongCjkToken(piece)) {
+                        val cleanSub = cleanVisibleToken(sub)
+                        if (cleanSub.isNotEmpty()) {
+                            out += BigBangToken(
+                                index = out.size,
+                                text = cleanSub,
+                                kind = TokenKind.WORD,
+                                paragraphIndex = paragraphIndex,
+                                startOffset = baseOffset + subOffset,
+                                endOffset = baseOffset + subOffset + cleanSub.length
+                            )
+                        }
+                        subOffset += sub.length
+                    }
+                } else {
+                    out += BigBangToken(
+                        index = out.size,
+                        text = piece,
+                        kind = TokenKind.WORD,
+                        paragraphIndex = paragraphIndex,
+                        startOffset = baseOffset + start,
+                        endOffset = baseOffset + end
+                    )
+                }
+            }
+            start = end
+            end = iterator.next()
+        }
+    }
+
+    /**
+     * Merges consecutive punctuation tokens in the same paragraph (e.g. "……", "?!", "---", "——")
+     * when they are adjacent in the original string, and re-indexes sequentially without gaps.
+     */
+    private fun mergeConsecutivePunctuation(rawTokens: List<BigBangToken>): List<BigBangToken> {
+        if (rawTokens.isEmpty()) return emptyList()
+        val merged = ArrayList<BigBangToken>(rawTokens.size)
+        for (token in rawTokens) {
+            val clean = cleanVisibleToken(token.text)
+            if (clean.isEmpty()) continue
+            val prev = merged.lastOrNull()
+            if (prev != null &&
+                prev.kind == TokenKind.PUNCT &&
+                token.kind == TokenKind.PUNCT &&
+                prev.paragraphIndex == token.paragraphIndex &&
+                token.startOffset <= prev.endOffset + 1 &&
+                prev.text.length + clean.length <= 6
+            ) {
+                merged[merged.lastIndex] = prev.copy(
+                    text = prev.text + clean,
+                    endOffset = maxOf(prev.endOffset, token.endOffset)
+                )
+            } else {
+                merged += token.copy(index = merged.size, text = clean)
+            }
+        }
+        return merged
+    }
+
+    private fun cleanVisibleToken(raw: String): String {
+        val stripped = invisibleCharsRegex.replace(raw, "").trim()
+        return if (stripped.all { it.isWhitespace() || Character.isISOControl(it) }) "" else stripped
+    }
+
+    private fun refineLongCjkToken(token: String): List<String> {
+        val parts = mutableListOf<String>()
+        val buf = StringBuilder()
+        var splitByParticle = false
+
+        for (ch in token) {
+            if (ch in cjkParticles) {
+                splitByParticle = true
+                if (buf.isNotEmpty()) {
+                    parts += buf.toString()
+                    buf.setLength(0)
+                }
+                parts += ch.toString()
+            } else {
+                buf.append(ch)
+            }
+        }
+        if (buf.isNotEmpty()) {
+            parts += buf.toString()
+        }
+
+        if (!splitByParticle) {
+            return chunkLongCjk(token)
+        }
+
+        val refined = mutableListOf<String>()
+        for (part in parts) {
+            if (part.length > 8) {
+                refined += chunkLongCjk(part)
+            } else {
+                refined += part
+            }
+        }
+        return refined
+    }
+
+    private fun chunkLongCjk(text: String): List<String> {
+        val chunks = mutableListOf<String>()
+        var i = 0
+        while (i < text.length) {
+            val remaining = text.length - i
+            val step = when {
+                remaining <= 4 -> remaining
+                remaining == 5 -> 3
+                remaining == 6 -> 3
+                else -> 4
+            }
+            chunks += text.substring(i, i + step)
+            i += step
+        }
+        return chunks
+    }
+
+    private fun isPureCjk(text: String): Boolean =
+        text.all { ch -> ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF' }
+
+    private fun isPunctuationOnly(text: String): Boolean =
+        text.all { ch -> !ch.isLetterOrDigit() && !ch.isWhitespace() }
+
+    private fun isAsciiAlphaNum(ch: Char): Boolean =
+        (ch in 'A'..'Z') || (ch in 'a'..'z') || (ch in '0'..'9')
+
+    private fun shouldConcatenateUrlFragment(prev: BigBangToken, next: BigBangToken): Boolean {
+        if (prev.kind != TokenKind.URL || next.kind != TokenKind.URL) return false
+        return !next.text.startsWith("http://", ignoreCase = true) &&
+            !next.text.startsWith("https://", ignoreCase = true)
+    }
+
+    private fun needsSpaceBetween(left: String, right: String): Boolean {
+        if (left.isEmpty() || right.isEmpty()) return false
+        return isAsciiAlphaNum(left.last()) && isAsciiAlphaNum(right.first())
+    }
+}

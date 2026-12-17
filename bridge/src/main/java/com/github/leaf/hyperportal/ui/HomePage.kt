@@ -156,7 +156,7 @@ fun HomePage(bottomPadding: Dp, resumeKey: Int, isCurrent: () -> Boolean) {
                 )
                 BasicComponent(
                     title = "动图与文字",
-                    summary = "动图优先保留原文件。中转站显示静态缩略图，拖出时发送完整文件。文字可拖到「文本分词」进行选择和复制。",
+                    summary = "动图优先保留原文件。中转站显示静态缩略图，拖出时发送完整文件。文字可拖到「文本分词」进行选择和复制。识别到链接、快递单号、购物口令或 BV 号时，会推荐相应应用。",
                 )
             }
         }

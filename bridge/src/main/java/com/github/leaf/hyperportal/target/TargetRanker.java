@@ -126,7 +126,9 @@ public final class TargetRanker {
 
     private static int score(ShareTargetEntry target, Set<String> contentKinds,
                              TargetConfig config, TargetRuleStore.Rules rules) {
-        int categoryScore = rules.score(contentKinds, target.category);
+        // The user’s ordered pins have already been added before this sort.
+        int categoryScore = "halo_match".equals(target.category)
+                ? 120 : rules.score(contentKinds, target.category);
         int usage = config.usage.containsKey(target.key) ? config.usage.get(target.key) : 0;
         // Semantic fit must dominate the app's global affinity. The old
         // priority*1000 formula made a high-priority map app outrank WeChat

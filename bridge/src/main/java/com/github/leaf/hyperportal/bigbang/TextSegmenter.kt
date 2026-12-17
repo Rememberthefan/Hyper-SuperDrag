@@ -3,6 +3,8 @@ package com.github.leaf.hyperportal.bigbang
 import com.github.leaf.hyperportal.util.PortalLog as Log
 
 import android.content.Context
+import com.hyperhalo.core.BigBangTokenizer
+import com.hyperhalo.core.TokenKind
 import com.github.leaf.hyperportal.data.HyperPortalPreferences
 import android.content.res.AssetManager
 import java.io.File
@@ -22,9 +24,12 @@ internal class TextSegmenter private constructor(context: Context) {
         if (text == null || text.isEmpty()) {
             return null
         }
-        ensureNativeLibraryLoaded()
-        ensureInitialized()
-        return buildSegments(text, nativeCut(text))
+        val nativeSpans = runCatching {
+            ensureNativeLibraryLoaded()
+            ensureInitialized()
+            nativeCut(text)
+        }.onFailure { Log.w(TAG, "Using the offline Kotlin tokenizer", it) }.getOrNull()
+        return segmentWithFallback(text, nativeSpans)
     }
 
     private fun preloadAsync() {
@@ -142,9 +147,44 @@ internal class TextSegmenter private constructor(context: Context) {
             }
         }
 
-        /**
-         * Converts cppjieba's UTF-16 token spans to the original BigBang word/punctuation format.
-         */
+        // Keep original UTF-16 offsets when a URL, sticker or compound spans several native words.
+        internal fun segmentWithFallback(text: String, nativeSpans: IntArray?): IntArray? {
+            val tokens = runCatching { BigBangTokenizer.tokenize(text) }.getOrDefault(emptyList())
+            if (nativeSpans == null || nativeSpans.isEmpty()) {
+                return buildSegments(text, tokens.flatMap { listOf(it.startOffset, it.endOffset) }.toIntArray())
+            }
+            val protectedTokens = tokens.filter { token ->
+                token.kind == TokenKind.URL || (token.kind == TokenKind.WORD &&
+                    (token.text.startsWith("[") || token.text.any { it in "._-+@" }))
+            }
+            if (protectedTokens.isEmpty()) return buildSegments(text, nativeSpans)
+            val spans = ArrayList<Int>()
+            var index = 0
+            var cursor = 0
+            fun emitUntil(boundary: Int) {
+                while (index + 1 < nativeSpans.size && nativeSpans[index] < boundary) {
+                    val start = maxOf(nativeSpans[index], cursor)
+                    val end = minOf(nativeSpans[index + 1], boundary)
+                    if (end > start) {
+                        spans.add(start)
+                        spans.add(end)
+                    }
+                    if (nativeSpans[index + 1] > boundary) break
+                    index += 2
+                }
+            }
+            for (token in protectedTokens) {
+                if (token.startOffset < cursor || token.endOffset > text.length) continue
+                emitUntil(token.startOffset)
+                spans.add(token.startOffset)
+                spans.add(token.endOffset)
+                cursor = token.endOffset
+            }
+            emitUntil(text.length)
+            return buildSegments(text, spans.toIntArray())
+        }
+
+        /** Converts cppjieba's UTF-16 token spans to the original BigBang word/punctuation format. */
         fun buildSegments(text: String?, tokenSpans: IntArray?): IntArray? {
             if (text == null || text.isEmpty() || tokenSpans == null || tokenSpans.isEmpty()) {
                 return null
@@ -260,7 +300,8 @@ internal class TextSegmenter private constructor(context: Context) {
             var index = start
             while (index < endExclusive) {
                 val codePoint = text.codePointAt(index)
-                if (Character.isLetterOrDigit(codePoint) || codePoint == '_'.code) {
+                if (Character.isLetterOrDigit(codePoint) || codePoint == '_'.code ||
+                    codePoint in 0x1F000..0x1FAFF || codePoint in 0x2600..0x27BF) {
                     return true
                 }
                 index += Character.charCount(codePoint)

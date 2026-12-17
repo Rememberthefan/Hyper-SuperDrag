@@ -1,0 +1,607 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Adapted from SednaMi/HyperHalo v0.4.1. Target visibility and order live in Portal settings.
+package com.hyperhalo.core
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+
+/**
+ * Extracts and normalizes explicit http(s) URLs and bare-domain URLs from mixed CJK/ASCII text,
+ * and resolves the user's default browser package.
+ */
+object UrlExtractor {
+
+    data class UrlSpan(
+        val start: Int,
+        val end: Int,
+        val rawText: String,
+        val normalizedUrl: String
+    )
+
+    private const val TLD_ALTERNATION =
+        "com|cn|net|org|io|dev|app|me|tv|cc|co|ai|gg|top|xyz|vip|icu|info|edu|gov|hk|tw|jp|uk|de|fr|ru|kr"
+
+    private val URL_REGEX = Regex(
+        """(?i)(https?:?//[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+)|((?<![A-Za-z0-9_@/.])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:$TLD_ALTERNATION)(?::\d+)?(?:[/?#][A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]*)?(?![A-Za-z0-9_-]|\.[A-Za-z0-9]))"""
+    )
+
+    private val TRAILING_ASCII_PUNCTUATION = setOf('.', ',', ';', ':', '!', '?', '\'', '"', '}')
+
+    private val SHARE_CODE_REGEX = Regex(
+        """(?:提取码|提取碼|访问码|訪問碼|密码|密碼|口令|分享码|(?<![A-Za-z])(?:pwd|passcode|code))\s*[:：=]?\s*[\[\(（【「『]?([0-9A-Za-z]{4,8})(?![0-9A-Za-z])""",
+        RegexOption.IGNORE_CASE
+    )
+    private val BAIDU_PAN_PATH_REGEX = Regex("""(?i)pan\.baidu\.com/s/""")
+    private val URL_HAS_PWD_PARAM_REGEX = Regex("""(?i)[?&]pwd=""")
+
+    private val PREFERRED_BROWSER_PACKAGES = listOf(
+        "com.android.browser",
+        "com.mi.globalbrowser",
+        "com.android.chrome",
+        "com.microsoft.emmx",
+        "com.quark.browser",
+        "org.mozilla.firefox",
+        "com.UCMobile",
+        "com.tencent.mtt",
+        "mark.via",
+        "com.kiwibrowser.browser",
+        "com.brave.browser"
+    )
+
+    private class DeobfuscatedText(
+        val cleaned: String,
+        val origStarts: IntArray,
+        val origEnds: IntArray
+    )
+
+    private val bracketEmojiRegex = Regex("""\[[\u4E00-\u9FFF]{1,6}\]""")
+
+    private class CjkBridgeMatch(
+        val wsLeftCount: Int,
+        val nextIndex: Int
+    )
+
+    private val HORIZONTAL_WHITESPACE_REGEX = Regex("[ \\t]+")
+
+    /**
+     * Common single/double Chinese characters inserted inside URLs to bypass platform censorship
+     * (e.g. "https://pan.baidu删.com/s/1去abc" or "b23去掉.tv/BV1xx").
+     */
+    private val NOISE_CJK_CHARS = setOf(
+        '删', '去', '掉', '空', '格', '点', '防', '和', '谐', '吞', '屏', '蔽', '河', '蟹',
+        '字', '中', '文', '汉', '符', '号', '加', '插', '入', '无', '视', '忽', '略', '剔', '除'
+    )
+
+    fun findUrlSpans(
+        text: String,
+        customCleanRules: List<UrlCleanRule> = emptyList()
+    ): List<UrlSpan> {
+        if (text.isBlank()) return emptyList()
+
+        // If the user explicitly configured custom clean rules and they modify the text,
+        // extract from the cleaned text first so custom rules can strip even ASCII noise chars.
+        if (customCleanRules.any { it.enabled && it.pattern.isNotBlank() }) {
+            val customCleaned = applyCustomCleanRules(text, customCleanRules)
+            if (customCleaned != text && customCleaned.isNotBlank()) {
+                val customView = buildDeobfuscatedView(customCleaned)
+                val customSpans = mutableListOf<UrlSpan>()
+                for (match in URL_REGEX.findAll(customView.cleaned)) {
+                    val cleaned = trimTrailingDelimiters(match.value)
+                    if (cleaned.isEmpty() || !isValidCandidate(cleaned)) continue
+                    val repaired = repairMissingSchemeColon(cleaned)
+                    customSpans += UrlSpan(
+                        start = 0,
+                        end = text.length,
+                        rawText = repaired,
+                        normalizedUrl = normalizeUrl(repaired)
+                    )
+                }
+                if (customSpans.isNotEmpty()) {
+                    return customSpans
+                }
+            }
+        }
+
+        val view = buildDeobfuscatedView(text)
+        if (view.cleaned.isEmpty()) return emptyList()
+
+        val spans = mutableListOf<UrlSpan>()
+        for (match in URL_REGEX.findAll(view.cleaned)) {
+            val rawCandidate = match.value
+            val cleaned = trimTrailingDelimiters(rawCandidate)
+            if (cleaned.isEmpty()) continue
+            if (!isValidCandidate(cleaned)) continue
+            val cStart = match.range.first
+            val cEndInclusive = cStart + cleaned.length - 1
+            val origStart = view.origStarts[cStart]
+            val origEnd = view.origEnds[cEndInclusive]
+            val repaired = repairMissingSchemeColon(cleaned)
+            spans += UrlSpan(
+                start = origStart,
+                end = origEnd,
+                rawText = repaired,
+                normalizedUrl = normalizeUrl(repaired)
+            )
+        }
+        return spans
+    }
+
+    fun extractFirstUrl(
+        text: String,
+        customCleanRules: List<UrlCleanRule> = emptyList()
+    ): String? = findUrlSpans(text, customCleanRules).firstOrNull()?.normalizedUrl
+
+    /**
+     * Scans [text] for a cloud-drive share / extraction code (e.g. "提取码：ab12", "pwd=xxxx").
+     */
+    fun extractShareCode(text: String): String? {
+        if (text.isBlank()) return null
+        return SHARE_CODE_REGEX.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * For Baidu Pan share links (`pan.baidu.com/s/`) without an existing `pwd=` parameter,
+     * appends `?pwd=<code>` (or `&pwd=<code>` before any `#fragment`) for direct password-free entry.
+     */
+    fun appendBaiduPanPwdIfNeeded(url: String, code: String?): String {
+        val cleanCode = code?.trim().orEmpty()
+        if (cleanCode.isEmpty()) return url
+        if (!BAIDU_PAN_PATH_REGEX.containsMatchIn(url)) return url
+        if (URL_HAS_PWD_PARAM_REGEX.containsMatchIn(url)) return url
+        val hashIdx = url.indexOf('#')
+        val base = if (hashIdx >= 0) url.substring(0, hashIdx) else url
+        val fragment = if (hashIdx >= 0) url.substring(hashIdx) else ""
+        val separator = if ('?' in base) '&' else '?'
+        return "$base${separator}pwd=$cleanCode$fragment"
+    }
+
+    /**
+     * Resolves [text] to a normalized URL when [text] itself IS a direct URL (including
+     * manually stitched URL fragments separated by horizontal whitespace), or null otherwise.
+     */
+    fun resolveDirectUrl(
+        text: String,
+        customCleanRules: List<UrlCleanRule> = emptyList()
+    ): String? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        val spans = findUrlSpans(trimmed, customCleanRules)
+        if (spans.size == 1) {
+            val span = spans[0]
+            val before = trimmed.substring(0, span.start).trim()
+            val after = trimmed.substring(span.end).trim()
+            if (before.isEmpty() && after.isEmpty()) {
+                return span.normalizedUrl
+            }
+        }
+        return resolveSpacedUrlFragmentFallback(trimmed, customCleanRules)
+    }
+
+    /**
+     * Returns true when [text] is essentially a direct URL (not a multi-word search phrase
+     * that merely happens to contain or follow an old link).
+     */
+    fun isDirectUrlQuery(
+        text: String,
+        customCleanRules: List<UrlCleanRule> = emptyList()
+    ): Boolean = resolveDirectUrl(text, customCleanRules) != null
+
+    private fun resolveSpacedUrlFragmentFallback(
+        trimmed: String,
+        customCleanRules: List<UrlCleanRule>
+    ): String? {
+        if (!trimmed.any { it == ' ' || it == '\t' }) return null
+        if (trimmed.any { it == '\n' || it == '\r' }) return null
+
+        val parts = trimmed.split(HORIZONTAL_WHITESPACE_REGEX).filter { it.isNotEmpty() }
+        if (parts.size !in 2..4) return null
+        if (parts.any { part -> part.any { !isUrlAsciiChar(it) } }) return null
+
+        // Never merge two separate explicit URLs (e.g. "https://a.com https://b.com")
+        for (idx in 1 until parts.size) {
+            if (parts[idx].startsWith("http://", ignoreCase = true) ||
+                parts[idx].startsWith("https://", ignoreCase = true)
+            ) {
+                return null
+            }
+        }
+
+        // Guard against plain search phrases like "https://github.com tutorial" where the first
+        // fragment is already a complete URL and the trailing part is just a plain word.
+        val first = parts[0]
+        val second = parts[1]
+        val firstEndsWithStructural = isUrlStructuralChar(first.last())
+        val secondHasStructural = second.any { isUrlStructuralChar(it) }
+        val firstLooksComplete = findUrlSpans(first, customCleanRules).let { s ->
+            s.size == 1 && s[0].start == 0 && s[0].end == first.length &&
+                !first.substringAfterLast('.').all { it.isDigit() }
+        }
+        if (firstLooksComplete && !firstEndsWithStructural && !secondHasStructural) {
+            return null
+        }
+
+        val compact = parts.joinToString("")
+        val compactSpans = findUrlSpans(compact, customCleanRules)
+        if (compactSpans.size != 1) return null
+        val span = compactSpans[0]
+        return if (span.start == 0 && span.end == compact.length) {
+            span.normalizedUrl
+        } else {
+            null
+        }
+    }
+
+    private fun applyCustomCleanRules(text: String, rules: List<UrlCleanRule>): String {
+        var current = text
+        for (rule in rules) {
+            if (!rule.enabled || rule.pattern.isBlank()) continue
+            current = runCatching {
+                Regex(rule.pattern).replace(current, rule.replacement)
+            }.getOrDefault(current)
+        }
+        return current
+    }
+
+    private fun repairMissingSchemeColon(raw: String): String {
+        return when {
+            raw.startsWith("https//", ignoreCase = true) -> "https://" + raw.substring(7)
+            raw.startsWith("http//", ignoreCase = true) -> "http://" + raw.substring(6)
+            else -> raw
+        }
+    }
+
+    fun normalizeUrl(raw: String): String {
+        val trimmed = repairMissingSchemeColon(raw.trim())
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+    }
+
+    fun resolveDefaultBrowserPackage(context: Context): String? {
+        val pm = context.packageManager ?: return null
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.example.com")).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+
+        fun isValidBrowser(pkg: String?, activityName: String?): Boolean {
+            if (pkg.isNullOrBlank()) return false
+            if (pkg == "android" || pkg == "com.android.internal.app" || pkg == context.packageName) {
+                return false
+            }
+            if (activityName?.contains("ResolverActivity", ignoreCase = true) == true) {
+                return false
+            }
+            return true
+        }
+
+        val defaultInfo = runCatching {
+            pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)
+        }.getOrNull()
+        val defaultPkg = defaultInfo?.activityInfo?.packageName
+        val defaultAct = defaultInfo?.activityInfo?.name
+        if (isValidBrowser(defaultPkg, defaultAct)) {
+            return defaultPkg
+        }
+
+        val candidates = runCatching {
+            pm.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+        }.getOrDefault(emptyList())
+            .mapNotNull { info ->
+                val pkg = info.activityInfo?.packageName
+                val act = info.activityInfo?.name
+                if (isValidBrowser(pkg, act)) pkg else null
+            }
+            .distinct()
+
+        if (candidates.isEmpty()) return null
+        return PREFERRED_BROWSER_PACKAGES.firstOrNull { it in candidates } ?: candidates.first()
+    }
+
+    private fun trimTrailingDelimiters(raw: String): String {
+        var current = raw
+        while (current.isNotEmpty()) {
+            val last = current.last()
+            val shouldStrip = when {
+                last in TRAILING_ASCII_PUNCTUATION -> true
+                last == ')' -> current.count { it == ')' } > current.count { it == '(' }
+                last == ']' -> current.count { it == ']' } > current.count { it == '[' }
+                else -> false
+            }
+            if (shouldStrip) {
+                current = current.dropLast(1)
+            } else {
+                break
+            }
+        }
+        return current
+    }
+
+    /**
+     * Unified anti-censorship URL cleaning pipeline:
+     * 1. Full-width / Chinese punctuation normalization (。->., ：->:, ／->/, etc.) when adjacent to URL ASCII
+     * 2. Strip isolated obfuscation CJK characters (e.g. "删", "去") and [emoji]/Emoji between URL ASCII tokens
+     * 3. Preserve exact original start/end offset maps for BigBang chip highlighting
+     */
+    private fun buildDeobfuscatedView(text: String): DeobfuscatedText {
+        val n = text.length
+        val normalizedChars = CharArray(n)
+        for (idx in 0 until n) {
+            normalizedChars[idx] = normalizeUrlPunctuationIfContextual(text, idx)
+        }
+        val normText = String(normalizedChars)
+
+        val sb = StringBuilder(n)
+        val starts = IntArray(n)
+        val ends = IntArray(n)
+        var outLen = 0
+        var i = 0
+
+        while (i < n) {
+            val bridgeEnd = consumeBridgeCluster(normText, i)
+            if (bridgeEnd > i) {
+                var wsLeftCount = 0
+                while (wsLeftCount < outLen) {
+                    val ch = sb[outLen - 1 - wsLeftCount]
+                    if (ch == ' ' || ch == '\t') wsLeftCount++ else break
+                }
+                val leftChar = if (outLen - wsLeftCount > 0) sb[outLen - wsLeftCount - 1] else null
+                var wsRightEnd = bridgeEnd
+                while (wsRightEnd < n && (normText[wsRightEnd] == ' ' || normText[wsRightEnd] == '\t')) {
+                    wsRightEnd++
+                }
+                val rightChar = normText.getOrNull(wsRightEnd)
+
+                val shouldBridge = leftChar != null &&
+                    rightChar != null &&
+                    isUrlOrNormalizableChar(leftChar) &&
+                    isUrlOrNormalizableChar(rightChar) &&
+                    (wsLeftCount == 0 ||
+                        wsRightEnd == bridgeEnd ||
+                        isUrlStructuralChar(leftChar) ||
+                        isUrlStructuralChar(rightChar))
+
+                if (shouldBridge) {
+                    outLen -= wsLeftCount
+                    sb.setLength(outLen)
+                    i = wsRightEnd
+                    continue
+                }
+
+                while (i < bridgeEnd) {
+                    sb.append(normText[i])
+                    starts[outLen] = i
+                    ends[outLen] = i + 1
+                    outLen++
+                    i++
+                }
+                continue
+            }
+
+            // Stage 2b: Strip 1..2 isolated obfuscation CJK characters (and immediately adjacent
+            // horizontal whitespace) wedged inside URL ASCII tokens
+            // (e.g. "https://pan.baidu删.com/s/1去abc" or "https://share.12 删3pan.cn/abc")
+            val cjkBridge = consumeIsolatedObfuscationCjk(normText, i, sb, outLen)
+            if (cjkBridge != null) {
+                outLen -= cjkBridge.wsLeftCount
+                sb.setLength(outLen)
+                i = cjkBridge.nextIndex
+                continue
+            }
+
+            sb.append(normText[i])
+            starts[outLen] = i
+            ends[outLen] = i + 1
+            outLen++
+            i++
+        }
+
+        val bridged = sb.toString()
+        val postNorm = CharArray(bridged.length) { idx ->
+            normalizeUrlPunctuationIfContextual(bridged, idx)
+        }
+        return DeobfuscatedText(
+            cleaned = String(postNorm),
+            origStarts = starts,
+            origEnds = ends
+        )
+    }
+
+    private fun normalizeUrlPunctuationIfContextual(text: String, idx: Int): Char {
+        val c = text[idx]
+        // Full-width ASCII letters & digits (Ａ-Ｚ, ａ-ｚ, ０-９)
+        if (c in '\uFF10'..'\uFF19' || c in '\uFF21'..'\uFF3A' || c in '\uFF41'..'\uFF5A') {
+            return (c.code - 0xFEE0).toChar()
+        }
+        val mapped = when (c) {
+            '。', '．', '｡' -> '.'
+            '：' -> ':'
+            '／' -> '/'
+            '？' -> '?'
+            '＆' -> '&'
+            '＝' -> '='
+            '＃' -> '#'
+            '－' -> '-'
+            '＿' -> '_'
+            '～' -> '~'
+            else -> return c
+        }
+        val prev = text.getOrNull(idx - 1)
+        val next = text.getOrNull(idx + 1)
+        val prevIsUrl = prev != null && (isUrlAsciiChar(prev) || isNormalizableUrlChar(prev))
+        val nextIsUrl = next != null && (isUrlAsciiChar(next) || isNormalizableUrlChar(next))
+        // Only normalize Chinese/full-width punctuation when BOTH sides look like URL characters,
+        // so normal sentence endings like "地址amap.com/x。" stay intact as trailing punctuation.
+        return if (prevIsUrl && nextIsUrl) mapped else c
+    }
+
+    private fun isNormalizableUrlChar(c: Char): Boolean {
+        return c in '\uFF10'..'\uFF19' ||
+            c in '\uFF21'..'\uFF3A' ||
+            c in '\uFF41'..'\uFF5A' ||
+            c in "。．｡：／？＆＝＃－＿～"
+    }
+
+    private fun consumeIsolatedObfuscationCjk(
+        text: String,
+        pos: Int,
+        outSb: StringBuilder,
+        outLen: Int
+    ): CjkBridgeMatch? {
+        if (outLen <= 0 || pos >= text.length) return null
+        if (!isCjkChar(text[pos])) return null
+
+        var wsLeftCount = 0
+        while (wsLeftCount < outLen) {
+            val ch = outSb[outLen - 1 - wsLeftCount]
+            if (ch == ' ' || ch == '\t') wsLeftCount++ else break
+        }
+        val leftIdx = outLen - wsLeftCount - 1
+        if (leftIdx < 0) return null
+        val leftChar = outSb[leftIdx]
+        if (!isUrlOrNormalizableChar(leftChar)) return null
+
+        var cur = pos
+        var count = 0
+        while (cur < text.length && isCjkChar(text[cur]) && count < 3) {
+            cur++
+            count++
+        }
+        // Only treat 1..2 isolated CJK characters as inline URL obfuscation
+        if (count !in 1..2) return null
+
+        var wsRightEnd = cur
+        while (wsRightEnd < text.length && (text[wsRightEnd] == ' ' || text[wsRightEnd] == '\t')) {
+            wsRightEnd++
+        }
+        val wsRightCount = wsRightEnd - cur
+        val rightChar = text.getOrNull(wsRightEnd) ?: return null
+        if (!isUrlOrNormalizableChar(rightChar)) return null
+
+        // Never bridge into a brand-new explicit http(s):// URL
+        if (text.startsWith("http://", startIndex = wsRightEnd, ignoreCase = true) ||
+            text.startsWith("https://", startIndex = wsRightEnd, ignoreCase = true)
+        ) {
+            return null
+        }
+
+        val slice = text.substring(pos, cur)
+        // Protect normal Chinese conjunction "a.com 和 b.com" — single '和' is not treated as
+        // a noise character on its own (only "和谐" is).
+        val hasStrongNoiseChar = if (slice == "和") {
+            false
+        } else {
+            slice.any { it in NOISE_CJK_CHARS && (it != '和' || slice == "和谐") }
+        }
+        val adjacentStructural = isUrlStructuralChar(leftChar) || isUrlStructuralChar(rightChar)
+        val hasWhitespace = wsLeftCount > 0 || wsRightCount > 0
+
+        if (hasWhitespace) {
+            if (wsLeftCount > 0 && wsRightCount > 0) {
+                // Spaces on both sides (e.g. "12 删 3pan.cn" vs "a.com 和 b.com"):
+                // only bridge when it's an unambiguous obfuscation hint char.
+                if (!hasStrongNoiseChar) return null
+            } else {
+                // Space on only one side (e.g. "12 删3pan.cn" or "baidu 删.com"):
+                // require an obfuscation hint char or adjacent URL structural punctuation,
+                // and never swallow a standalone conjunction like "和".
+                if (slice == "和") return null
+                if (!hasStrongNoiseChar && !adjacentStructural) return null
+            }
+        } else if (!hasStrongNoiseChar && !adjacentStructural) {
+            // Strictly 1 char wedged inside a single token without spaces (e.g. "ht中tps://", "bai度du.com")
+            if (count > 1) return null
+            val lookback = outSb.substring((outLen - 16).coerceAtLeast(0), outLen)
+            val lookahead = text.substring(cur, (cur + 16).coerceAtMost(text.length))
+            val looksLikeUrlContext = lookback.contains("://") ||
+                lookback.contains('.') ||
+                lookback.contains('/') ||
+                lookahead.contains("://") ||
+                lookahead.contains('.') ||
+                lookahead.contains('/')
+            if (!looksLikeUrlContext) return null
+        }
+        return CjkBridgeMatch(wsLeftCount = wsLeftCount, nextIndex = wsRightEnd)
+    }
+
+    private fun isCjkChar(c: Char): Boolean =
+        c in '\u4E00'..'\u9FFF' || c in '\u3400'..'\u4DBF'
+
+    private fun consumeBridgeCluster(text: String, pos: Int): Int {
+        val n = text.length
+        if (pos >= n) return -1
+        var cur = pos
+        var matched = false
+
+        while (cur < n) {
+            if (text[cur] == '[') {
+                val m = bracketEmojiRegex.matchAt(text, cur)
+                if (m != null) {
+                    cur = m.range.last + 1
+                    matched = true
+                    continue
+                }
+            }
+            val cp = text.codePointAt(cur)
+            if (isBridgeCodePoint(cp)) {
+                cur += Character.charCount(cp)
+                matched = true
+                continue
+            }
+            break
+        }
+        return if (matched) cur else -1
+    }
+
+    private fun isBridgeCodePoint(cp: Int): Boolean {
+        return cp in 0x200B..0x200D ||
+            cp == 0xFEFF ||
+            cp in 0xFE00..0xFE0F ||
+            cp == 0x20E3 ||
+            cp in 0x1F000..0x1FAFF ||
+            cp in 0x2300..0x27BF ||
+            cp in 0x2B00..0x2BFF ||
+            cp == 0x2934 ||
+            cp == 0x2935 ||
+            cp == 0x3030 ||
+            cp == 0x303D ||
+            cp == 0x3297 ||
+            cp == 0x3299 ||
+            cp in 0xE0020..0xE007F
+    }
+
+    private fun isUrlAsciiChar(c: Char): Boolean {
+        return c in 'A'..'Z' ||
+            c in 'a'..'z' ||
+            c in '0'..'9' ||
+            c in "-._~:/?#[]@!$&'()*+,;=%"
+    }
+
+    private fun isUrlOrNormalizableChar(c: Char): Boolean =
+        isUrlAsciiChar(c) || isNormalizableUrlChar(c)
+
+    private fun isUrlStructuralChar(c: Char): Boolean = c in "/.?&=#:-_"
+
+    private fun isValidCandidate(candidate: String): Boolean {
+        val lower = candidate.lowercase()
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            val withoutScheme = candidate.substringAfter("://")
+            val authority = withoutScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+            val host = authority.substringAfterLast('@').substringBefore(':')
+            return host.isNotEmpty() && host.any { it.isLetterOrDigit() }
+        }
+        if (lower.startsWith("http//") || lower.startsWith("https//")) {
+            val withoutScheme = candidate.substringAfter("//")
+            val authority = withoutScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+            val host = authority.substringAfterLast('@').substringBefore(':')
+            return host.contains('.') && host.any { it.isLetterOrDigit() }
+        }
+        return candidate.contains('.')
+    }
+}

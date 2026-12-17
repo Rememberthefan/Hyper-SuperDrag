@@ -22,6 +22,19 @@ class TextSegmenterTest {
     }
 
     @Test
+    fun urlAndSurroundingWordsStaySelectableWithOrWithoutNativeTokenizer() {
+        val url = "https://example.com/a?q=7"
+        val text = "你好" + url + "世界"
+        for (native in listOf(intArrayOf(0, 6, 6, 11, 11, text.length), null)) {
+            val spans = TextSegmenter.segmentWithFallback(text, native)!!
+            val words = spans.takeWhile { it != -1 }.chunked(2).map { text.substring(it[0], it[1] + 1) }
+            org.junit.Assert.assertTrue(url in words)
+            org.junit.Assert.assertEquals(text, words.joinToString(""))
+        }
+        assertArrayEquals(intArrayOf(0, 1, -1), TextSegmenter.segmentWithFallback("😀", null))
+    }
+
+    @Test
     fun emptyInputDoesNotProduceAnInvalidBigBangSegment() {
         assertNull(TextSegmenter.buildSegments("", intArrayOf(0, 1)))
     }

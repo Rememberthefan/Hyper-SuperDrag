@@ -30,6 +30,16 @@ class FusionContractTests(unittest.TestCase):
                          "tv.danmaku.bili", "com.zhihu.android"} <= scope)
         self.assertIn("staticScope=false", (XPOSED / "module.prop").read_text(encoding="utf-8"))
 
+    def test_halo_search_and_conditional_apps_are_in_scope(self):
+        router = (MAIN / "java/com/hyperhalo/core/IntentRouter.kt").read_text(encoding="utf-8")
+        packages = set(re.findall(r'packageName = "([\w.]+)"', router))
+        packages.update(re.findall(r'(?:ExpressAppSpec|CloudDriveAppSpec)\("[^"]+", "[^"]+", "([\w.]+)"', router))
+        scope = (XPOSED / "scope.list").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(packages), 48)
+        self.assertEqual(len(scope), len(set(scope)))
+        self.assertFalse(packages - set(scope))
+        self.assertIn("HaloTextTargets.forPayload(", (MAIN / "java/com/github/leaf/hyperportal/system/PortalSystemUiModule.java").read_text(encoding="utf-8"))
+
     def test_menu_keeps_dock_douyin_and_original_text_targets(self):
         rules = json.loads((MAIN / "assets/target_rules.json").read_text(encoding="utf-8"))
         keys = set(rules["defaultPinned"])
