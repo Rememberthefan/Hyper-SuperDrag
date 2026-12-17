@@ -724,6 +724,28 @@ public final class PortalSystemUiModule {
         }
     }
 
+    public static boolean launchMediaRelay(Context context, Uri uri, String mime, String target, String activity) {
+        if (uri == null || !SYSUI_PROVIDER_AUTHORITY.equals(uri.getAuthority())
+                || (extractIncomingName(uri) == null && !TransferDockFiles.handles(uri))) return false;
+        try {
+            Intent relay = new Intent(Intent.ACTION_SEND);
+            relay.setClassName(PortalShareContract.PORTAL_PACKAGE, PortalShareContract.MEDIA_RELAY_ACTIVITY);
+            relay.setType(TextUtils.isEmpty(mime) ? "image/*" : mime);
+            relay.putExtra(Intent.EXTRA_STREAM, uri);
+            relay.setClipData(new ClipData("image", new String[]{relay.getType()}, new ClipData.Item(uri)));
+            relay.putExtra(PortalShareContract.EXTRA_TARGET_PACKAGE, target);
+            relay.putExtra(PortalShareContract.EXTRA_TARGET_ACTIVITY, activity);
+            relay.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                    | Intent.FLAG_ACTIVITY_NO_ANIMATION | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                    | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            context.startActivity(relay);
+            return true;
+        } catch (Throwable error) {
+            PortalLog.w(TAG, "Unable to start media relay", error);
+            return false;
+        }
+    }
+
     public static void grantIncomingPrefixToPackage(Context context, String pkg) {
         if (context == null || TextUtils.isEmpty(pkg)) return;
         try {
@@ -1512,7 +1534,6 @@ public final class PortalSystemUiModule {
                         }
                         dispatchImageShare(ctx, entry.packageName, entry.activityName,
                                 shareUri, text, resolvedMime);
-                        toast("已发送至 " + entry.label);
                     });
                     return;
                 }
@@ -2290,6 +2311,12 @@ public final class PortalSystemUiModule {
             try {
                 if (uri != null && SYSUI_PROVIDER_AUTHORITY.equals(uri.getAuthority())) {
                     String mime = !TextUtils.isEmpty(imageMime) ? imageMime : "image/*";
+                    if ("com.ss.android.ugc.aweme".equals(targetPkg)
+                            || "com.ss.android.ugc.aweme.lite".equals(targetPkg)) {
+                        // A same-app drag can have an extensionless staging URI. Re-publish a
+                        // verified, typed file from the module before opening the share page.
+                        if (launchMediaRelay(ctx, uri, mime, targetPkg, targetActivity)) return;
+                    }
                     ctx.grantUriPermission(targetPkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     Intent share = new Intent(Intent.ACTION_SEND);
                     share.setType(mime);

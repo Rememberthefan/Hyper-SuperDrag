@@ -41,3 +41,6 @@
 -keep class dev.dragshare.catcher.** { *; }
 -keep class com.github.leaf.hyperportal.system.SourceAppHook** { *; }
 -keep class com.hyperhalo.xposed.** { *; }
+-keep class com.github.leaf.hyperportal.share.MediaRelayActivity { *; }
+-keep class com.github.leaf.hyperportal.share.OutgoingFileProvider { *; }
+-keep class com.github.leaf.hyperportal.share.WebpFrames { *; }

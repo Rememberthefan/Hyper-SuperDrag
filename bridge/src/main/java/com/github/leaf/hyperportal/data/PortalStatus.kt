@@ -30,6 +30,7 @@ data class PortalStatus(
     val systemUiSeenAt: Long = 0L,
     val aesHandshakes: List<PortalStatusStore.Handshake> = emptyList(),
     val masterSwitch: Boolean = true,
+    val lastDouyinShare: String = "",
 ) {
     /** 至少有一个 App 里的 AES 桥和我们握过手。 */
     val aesReady: Boolean get() = aesHandshakes.isNotEmpty()
@@ -89,6 +90,7 @@ object PortalStatusRepository {
             systemUiSeenAt = systemUiSeenAt,
             aesHandshakes = PortalStatusStore.readHandshakes(app),
             masterSwitch = config.masterSwitch,
+            lastDouyinShare = com.github.leaf.hyperportal.share.ShareReceipt.read(app),
         )
         last = status
         status

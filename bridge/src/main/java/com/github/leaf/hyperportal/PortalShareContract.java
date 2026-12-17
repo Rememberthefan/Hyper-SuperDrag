@@ -19,6 +19,8 @@ public final class PortalShareContract {
     public static final String EXTRA_SHARE_TEXT = "shareText";
 
     public static final String PORTAL_PACKAGE = "dev.dragshare.fusion";
+    public static final String MEDIA_RELAY_ACTIVITY =
+            "com.github.leaf.hyperportal.share.MediaRelayActivity";
     public static final String SHARE_PROXY_ACTIVITY =
             "com.github.leaf.hyperportal.ShareProxyActivity";
     /** Home-page action: ask SystemUI's module to restart its own process. */

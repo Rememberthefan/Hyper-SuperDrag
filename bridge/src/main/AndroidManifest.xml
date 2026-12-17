@@ -69,6 +69,27 @@
             </intent-filter>
         </receiver>
 
+        <!-- Only SystemUI may hand a staged file to this relay. The receiving
+             app gets read access to one generated file, never the staging directory. -->
+        <activity
+            android:name=".share.MediaRelayActivity"
+            android:permission="android.permission.STATUS_BAR_SERVICE"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="dev.dragshare.fusion.share"
+            android:launchMode="standard"
+            android:theme="@style/Theme.HyperPortal.ShareProxy" />
+
+        <provider
+            android:name=".share.OutgoingFileProvider"
+            android:authorities="dev.dragshare.fusion.outgoing"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/outgoing_paths" />
+        </provider>
+
         <!-- Transparent BAL trampoline for image shares launched from SystemUI. -->
         <activity
             android:name=".ShareProxyActivity"

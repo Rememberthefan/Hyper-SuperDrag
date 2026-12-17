@@ -4,9 +4,9 @@
 
 **长按一段话或一张图，拖到应用图标上分享，或放进中转站稍后再用。**
 
-[下载 v1.0.1](https://github.com/Rememberthefan/Hyper-SuperDrag/releases/tag/v1.0.1)　·　[更新记录](CHANGELOG.md)　·　[应用与识别规则清单](docs/应用与识别规则.md)　·　[从源码构建](BUILDING.md)　·　[来源与许可](NOTICE.md)
+[下载 v1.0.2](https://github.com/Rememberthefan/Hyper-SuperDrag/releases/tag/v1.0.2)　·　[更新记录](CHANGELOG.md)　·　[应用与识别规则清单](docs/应用与识别规则.md)　·　[从源码构建](BUILDING.md)　·　[来源与许可](NOTICE.md)
 
-> 这里是 v1.0.1 的历史源码，桌面名称为「超级拖放」。日常使用建议查看[当前版本](https://github.com/Rememberthefan/Hyper-SuperDrag/releases/latest)。
+> 这里是 v1.0.2 的历史源码，桌面名称为「超级拖放」。日常使用建议查看[当前版本](https://github.com/Rememberthefan/Hyper-SuperDrag/releases/latest)。
 
 这是一个面向小米 HyperOS 4 的独立 LSPosed 模块，基于 [Leaf-tk / HyperPortal](https://github.com/Leaf-tk/HyperPortal) 与 [SednaMi / HyperHalo](https://github.com/SednaMi/HyperHalo) 修改。一个 APK 即可运行，保留系统自带的应用扩展服务。
 
@@ -27,7 +27,7 @@
 | 主要适配环境 | 小米 HyperOS 4、Android 17、arm64-v8a |
 | 安装下限 | Android 14。能安装不代表所有系统版本均能正常注入。 |
 | 模块环境 | Root、支持 API 102 的 LSPosed 框架 |
-| 独立包名 | `dev.dragshare.fusion` · 版本号 2 |
+| 独立包名 | `dev.dragshare.fusion` · 版本号 3 |
 
 1. 从 [Releases](https://github.com/Rememberthefan/Hyper-SuperDrag/releases) 下载所需版本的 APK，核对同版 SHA-256 后安装。无需替换系统应用。两个上游应用可以保留，建议避免同时启用处理同一手势的模块。
 2. 在 LSPosed 中启用「超级拖放」，选择**系统框架**、**系统界面**和要开始长按的来源应用。例如从抖音取图时，勾选 `com.ss.android.ugc.aweme`。只接收分享的应用通常无需勾选。
@@ -42,7 +42,15 @@
 
 中转站和拖拽阴影可能只显示第一帧。请用相册检查保存的文件能否播放。若来源只提供静态预览或接收方重新编码，动画仍可能丢失。当前不支持保留实况照片的视频部分。
 
-部分抖音版本可能在分享页显示占位图。请在发送前核对图片，也可把同一张图拖到「保存」验证提取结果。
+如果抖音分享页仍是占位图，可直接返回模块首页查看「最近一次抖音分享」。
+
+| 首页状态 | 含义与下一步 |
+|---|---|
+| 已准备，等待抖音读取 | 文件已准备好，暂未记录到抖音打开它。确认使用了拖拽栏里的抖音图标。 |
+| 抖音已打开文件 | 抖音取得了文件句柄。若预览仍异常，请记录这一行的格式、尺寸和大小。 |
+| 图片读取失败 | 等图片完全加载后再试，或先拖到「保存」检查本地文件。 |
+
+这项检测不能确认预览成功或消息已发送。排查时无需实际发给联系人。
 
 ## 权限与隐私
 

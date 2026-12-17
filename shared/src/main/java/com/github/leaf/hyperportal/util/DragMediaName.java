@@ -12,6 +12,7 @@ public final class DragMediaName {
         if (name == null || name.isEmpty() || mime == null) return name;
         String suffix;
         switch (mime) {
+            case "image/bmp": suffix = ".bmp"; break;
             case "image/gif": suffix = ".gif"; break;
             case "image/webp": suffix = ".webp"; break;
             case "image/jpeg": suffix = ".jpg"; break;

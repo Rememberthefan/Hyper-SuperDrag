@@ -53,3 +53,21 @@ class FusionContractTests(unittest.TestCase):
         actions = [e.get(android+"name") for e in manifest.findall(".//activity/intent-filter/action")]
         self.assertIn("android.intent.action.PROCESS_TEXT", actions)
         self.assertEqual(manifest.find(".//provider").get(android+"authorities"), "dev.dragshare.fusion.files")
+
+    def test_douyin_relay_receives_only_a_granted_stream(self):
+        android = "{http://schemas.android.com/apk/res/android}"
+        manifest = ET.parse(MAIN / "AndroidManifest.xml")
+        relay = next(a for a in manifest.findall(".//activity") if a.get(android+"name").endswith(".MediaRelayActivity"))
+        self.assertEqual("android.permission.STATUS_BAR_SERVICE", relay.get(android+"permission"))
+        provider = next(p for p in manifest.findall(".//provider") if p.get(android+"name").endswith(".OutgoingFileProvider"))
+        self.assertEqual("false", provider.get(android+"exported"))
+        self.assertEqual("true", provider.get(android+"grantUriPermissions"))
+        self.assertEqual("dev.dragshare.fusion.outgoing", provider.get(android+"authorities"))
+        paths = ET.parse(MAIN / "res/xml/outgoing_paths.xml").getroot()
+        self.assertEqual([("cache-path", "outgoing/")], [(e.tag, e.get("path")) for e in paths])
+        src = (MAIN / "java/com/github/leaf/hyperportal/share/MediaRelayActivity.kt").read_text(encoding="utf-8")
+        self.assertIn("putExtra(Intent.EXTRA_STREAM, uri)", src)
+        self.assertIn("ClipData.Item(uri)", src)
+        self.assertIn("FLAG_GRANT_READ_URI_PERMISSION", src)
+        self.assertNotIn("Intent.EXTRA_TEXT", src)
+        self.assertNotIn("FLAG_ACTIVITY_CLEAR_TOP", src)

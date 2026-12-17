@@ -145,6 +145,9 @@ fun HomePage(bottomPadding: Dp, resumeKey: Int, isCurrent: () -> Boolean) {
                     title = "来源应用连接",
                     summary = aesSummary(context, status),
                 )
+                if (status.lastDouyinShare.isNotBlank()) {
+                    BasicComponent(title = "最近一次抖音分享", summary = status.lastDouyinShare)
+                }
             }
         }
 

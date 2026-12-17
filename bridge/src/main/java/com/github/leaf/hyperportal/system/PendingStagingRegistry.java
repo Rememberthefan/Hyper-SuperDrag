@@ -350,7 +350,7 @@ public final class PendingStagingRegistry {
     /**
      * Detects common image MIME types from magic bytes without decoding the image.
      */
-    static String detectImageMimeFromHeader(byte[] data, int len) {
+    public static String detectImageMimeFromHeader(byte[] data, int len) {
         if (data == null || len <= 0) {
             return null;
         }

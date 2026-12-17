@@ -15,3 +15,9 @@ endif()
 
 find_library(log-lib log)
 target_link_libraries(dragshare_jieba ${log-lib})
+
+# Used in the companion process only. The source apps and SystemUI never load this library.
+add_library(dragshare_frames SHARED animated_frames.cpp)
+target_compile_features(dragshare_frames PRIVATE cxx_std_17)
+target_link_libraries(dragshare_frames jnigraphics)
+target_link_options(dragshare_frames PRIVATE "-Wl,-z,max-page-size=16384")
